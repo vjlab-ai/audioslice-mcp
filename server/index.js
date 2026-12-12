@@ -357,7 +357,8 @@ async function describeMirror() {
   }
   if (ws.mirroredOutputs > 0) {
     return `Mirroring is on, but the WebSocket server is not listening on ${ws.url}` +
-      (ws.error ? `: ${ws.error}` : "") + ". Another program may be using that port; change wsPort.";
+      (ws.error ? `: ${ws.error}` : "") +
+      ". Another program may be using that port; set_websocket_settings can move it to another one.";
   }
   return "No output is mirrored now, so the WebSocket server is off.";
 }
@@ -385,6 +386,113 @@ server.registerTool(
         `${enabled ? "Mirroring" : "Stopped mirroring"} output ${output_id} to WebSocket. ` +
         await describeMirror()
       );
+    } catch (e) {
+      return fail(e);
+    }
+  }
+);
+
+// The mirror's port and allowed origins, as AudioSlice holds them.
+async function mirrorSettings() {
+  const s = await client.get("/settings");
+  if (s.wsPort === undefined || !Array.isArray(s.allowedOrigins)) {
+    throw new Error("this AudioSlice does not support the WebSocket mirror - update AudioSlice");
+  }
+  return { port: s.wsPort, origins: s.allowedOrigins };
+}
+
+// AudioSlice trims each origin and drops a trailing slash (a paste from the address bar).
+// Doing the same here finds an entry again however it was typed.
+const normOrigin = (o) => String(o).trim().replace(/\/+$/, "");
+const sameOrigin = (a, b) => normOrigin(a).toLowerCase() === normOrigin(b).toLowerCase();
+const listHas = (list, o) => list.some((x) => sameOrigin(x, o));
+// scheme://host[:port], no path; host and port may carry the * wildcards AudioSlice matches.
+const ORIGIN_SHAPE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s]+$/i;
+const MAX_ORIGINS = 64; // AudioSlice keeps no more than this
+// The first macOS 2.0.5 build read exactly this list as a pre-release default and replaced it
+// with the current defaults, so there a removal that would leave just these two does not stick.
+const OLD_DEFAULT_ORIGINS = ["http://localhost:*", "http://127.0.0.1:*"];
+
+server.registerTool(
+  "set_websocket_settings",
+  {
+    title: T.set_websocket_settings.title,
+    description: T.set_websocket_settings.description,
+    inputSchema: {
+      port: z.number().int().min(1024).max(65535).optional().describe(T.set_websocket_settings.args.port),
+      add_origins: z
+        .array(z.string().min(1).max(256))
+        .max(MAX_ORIGINS)
+        .optional()
+        .describe(T.set_websocket_settings.args.add_origins),
+      remove_origins: z
+        .array(z.string().min(1).max(256))
+        .max(MAX_ORIGINS)
+        .optional()
+        .describe(T.set_websocket_settings.args.remove_origins),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
+  },
+  async ({ port, add_origins, remove_origins }) => {
+    try {
+      const before = await mirrorSettings();
+      const add = (add_origins || []).map(normOrigin);
+      const remove = (remove_origins || []).map(normOrigin);
+      const bad = add.filter((o) => !ORIGIN_SHAPE.test(o));
+      if (bad.length) {
+        throw new Error(
+          `not an origin: ${bad.join(", ")}. An origin is scheme://host with an optional port and ` +
+          `no path, e.g. https://example.com, http://localhost:5173 or http://localhost:*`
+        );
+      }
+
+      const origins = before.origins.filter((o) => !listHas(remove, o));
+      for (const o of add) if (!listHas(origins, o)) origins.push(o);
+      if (origins.length > MAX_ORIGINS) {
+        throw new Error(`AudioSlice keeps at most ${MAX_ORIGINS} allowed origins; this would make ${origins.length}`);
+      }
+
+      const body = {};
+      if (port !== undefined && port !== before.port) body.wsPort = port;
+      if (origins.length !== before.origins.length || origins.some((o, i) => o !== before.origins[i])) {
+        body.allowedOrigins = origins;
+      }
+      if (Object.keys(body).length) await client.write("PUT", "/settings", body);
+
+      // Report what AudioSlice holds now, not what was asked for.
+      const after = await mirrorSettings();
+      const lines = [];
+      if (after.port !== before.port) {
+        lines.push(`Port moved from ${before.port} to ${after.port}: pages connect to ws://127.0.0.1:${after.port} now.`);
+      } else {
+        if (port !== undefined && port !== after.port) lines.push(`AudioSlice did not take port ${port}.`);
+        lines.push(`Port: ${after.port} (ws://127.0.0.1:${after.port}).`);
+      }
+      const added = after.origins.filter((o) => !listHas(before.origins, o));
+      const removed = before.origins.filter((o) => !listHas(after.origins, o));
+      const kept = remove.filter((r) => listHas(before.origins, r) && listHas(after.origins, r));
+      const notListed = remove.filter((r) => !listHas(before.origins, r));
+      if (added.length) lines.push(`Now allowed: ${added.join(", ")}.`);
+      if (removed.length) lines.push(`No longer allowed: ${removed.join(", ")}.`);
+      if (kept.length) {
+        const oldDefault = origins.length === OLD_DEFAULT_ORIGINS.length &&
+          OLD_DEFAULT_ORIGINS.every((o) => listHas(origins, o));
+        lines.push(
+          `AudioSlice kept ${kept.join(", ")} on the list` +
+          (oldDefault
+            ? ": it reads a list of exactly http://localhost:* and http://127.0.0.1:* as an old saved " +
+              "default and restores the current defaults. Keep another entry on the list to remove it."
+            : ".")
+        );
+      }
+      if (notListed.length) lines.push(`Not on the list, so nothing to remove: ${notListed.join(", ")}.`);
+      lines.push(
+        after.origins.length
+          ? `Allowed origins: ${after.origins.join(", ")}.`
+          : "Allowed origins: none, so no web page can connect (native apps and scripts still can)."
+      );
+      lines.push(await describeMirror());
+      return text(lines.join("\n"));
     } catch (e) {
       return fail(e);
     }

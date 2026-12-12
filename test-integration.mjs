@@ -15,6 +15,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { randomBytes } from "node:crypto";
 import { AudioSliceClient } from "./server/client.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -82,6 +85,40 @@ let modId = null;
 let restored = false;
 let origBlackout = false;
 let origMidi = null;
+let origWsSettings = null;
+
+// A WebSocket upgrade with a chosen Origin header, as a browser sends it (Node's global
+// WebSocket cannot set one). Resolves to the status: 101 accepted, 403 origin refused, 0 none.
+function wsHandshake(url, origin) {
+  return new Promise((resolve) => {
+    const u = new URL(url.replace(/^ws:/, "http:"));
+    const headers = {
+      Connection: "Upgrade",
+      Upgrade: "websocket",
+      "Sec-WebSocket-Version": "13",
+      "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
+    };
+    if (origin) headers.Origin = origin;
+    const req = request({ host: u.hostname, port: u.port, path: "/", headers });
+    req.setTimeout(3000, () => { req.destroy(); resolve(0); });
+    req.on("upgrade", (_res, socket) => { socket.destroy(); resolve(101); });
+    req.on("response", (res) => { res.resume(); resolve(res.statusCode); });
+    req.on("error", () => resolve(0));
+    req.end();
+  });
+}
+
+// A port nothing on this machine is listening on right now.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once("error", reject);
+    s.listen(0, "127.0.0.1", () => {
+      const { port } = s.address();
+      s.close(() => resolve(port));
+    });
+  });
+}
 
 try {
   // --- read-only ------------------------------------------------------------
@@ -344,10 +381,68 @@ try {
     const status = await call("get_status");
     record("get_status shows the mirror's URL", status.includes(st.ws.url), status);
 
+    // Allowed origins, judged by the mirror itself: the handshake a browser on that site sends.
+    const settings = await http.get("/settings");
+    origWsSettings = { wsPort: settings.wsPort, allowedOrigins: settings.allowedOrigins };
+    const SITE = "https://integration-test.example";
+    const shown = await call("set_websocket_settings");
+    record("set_websocket_settings() reports the port and allowed origins",
+      shown.includes(`Port: ${settings.wsPort}`) && shown.includes("Allowed origins:"), shown);
+    record("a page on a site not on the list is refused (403)", await wsHandshake(st.ws.url, SITE) === 403);
+    const refused = await call("get_status");
+    record("get_status reports refused connections", /connection\(s\) were refused/.test(refused), refused);
+    const addReply = await call("set_websocket_settings", { add_origins: [`${SITE}/`] });
+    let now = await http.get("/settings");
+    record("add_origins adds the site, without the trailing slash, keeping the rest",
+      now.allowedOrigins.includes(SITE) &&
+        origWsSettings.allowedOrigins.every((o) => now.allowedOrigins.includes(o)) &&
+        addReply.includes(`Now allowed: ${SITE}`),
+      `${addReply}\n${JSON.stringify(now.allowedOrigins)}`);
+    record("...and a page on that site is accepted (101)", await wsHandshake(st.ws.url, SITE) === 101);
+    const removeReply = await call("set_websocket_settings", { remove_origins: [SITE, "https://never-listed.example"] });
+    now = await http.get("/settings");
+    record("remove_origins takes it off again and names what was not listed",
+      !now.allowedOrigins.includes(SITE) && removeReply.includes(`No longer allowed: ${SITE}`) &&
+        removeReply.includes("Not on the list, so nothing to remove: https://never-listed.example"),
+      `${removeReply}\n${JSON.stringify(now.allowedOrigins)}`);
+    record("...and a page on that site is refused again (403)", await wsHandshake(st.ws.url, SITE) === 403);
+    record("a native client (no Origin) is always accepted (101)", await wsHandshake(st.ws.url, null) === 101);
+    // Down to exactly localhost + 127.0.0.1, the list stays as given (AudioSlice once swapped
+    // that list for the defaults, so a removal like this one did not stick).
+    const LOCAL_ONLY = ["http://localhost:*", "http://127.0.0.1:*"];
+    await http.write("PUT", "/settings", { allowedOrigins: [...LOCAL_ONLY, SITE] });
+    const localReply = await call("set_websocket_settings", { remove_origins: [SITE] });
+    now = await http.get("/settings");
+    record("a removal that leaves exactly localhost and 127.0.0.1 sticks",
+      JSON.stringify(now.allowedOrigins) === JSON.stringify(LOCAL_ONLY) && !localReply.includes("kept"),
+      `${localReply}\n${JSON.stringify(now.allowedOrigins)}`);
+    await http.write("PUT", "/settings", { allowedOrigins: origWsSettings.allowedOrigins });
+
+    // Move the mirror to another port, where a client finds it, then back.
+    const newPort = await freePort();
+    const moved = await call("set_websocket_settings", { port: newPort });
+    st = await stateOf(wsOutputId);
+    record("port moves the running mirror at once",
+      st.ws.port === newPort && st.ws.running === true && st.ws.url === `ws://127.0.0.1:${newPort}` &&
+        moved.includes(`Port moved from ${settings.wsPort} to ${newPort}`),
+      `${moved}\n${JSON.stringify(st.ws)}`);
+    record("...and a client connects on the new port (101)", await wsHandshake(st.ws.url, null) === 101);
+    await call("set_websocket_settings", { port: settings.wsPort });
+    st = await stateOf(wsOutputId);
+    record("...and moves back", st.ws.port === settings.wsPort && st.ws.running === true, JSON.stringify(st.ws));
+
     await call("delete_output", { output_id: wsOutputId });
     wsOutputId = null;
   }
   await call("set_websocket_mirror", { output_id: 999999, enabled: true }, { expect: "error" });
+  const wsBefore = await http.get("/settings");
+  await call("set_websocket_settings", { add_origins: ["github.io"] }, { expect: "error", label: "set_websocket_settings refuses a bare host" });
+  await call("set_websocket_settings", { add_origins: ["https://example.com/page"] }, { expect: "error", label: "set_websocket_settings refuses a path" });
+  await call("set_websocket_settings", { port: 80 }, { expect: "error", label: "set_websocket_settings refuses a port below 1024" });
+  const wsAfter = await http.get("/settings");
+  record("...and a refused call changes nothing",
+    wsAfter.wsPort === wsBefore.wsPort && JSON.stringify(wsAfter.allowedOrigins) === JSON.stringify(wsBefore.allowedOrigins),
+    JSON.stringify({ before: [wsBefore.wsPort, wsBefore.allowedOrigins], after: [wsAfter.wsPort, wsAfter.allowedOrigins] }));
 
   // --- tempo, devices, token ------------------------------------------------
   console.log("\ntempo / devices / token");
@@ -518,6 +613,9 @@ try {
     }
     if (origBlackout) {
       await client.callTool({ name: "set_blackout", arguments: { enabled: true } });
+    }
+    if (origWsSettings) {
+      await http.write("PUT", "/settings", origWsSettings);
     }
     if (origMidi) {
       await http.write("PUT", "/midi", {

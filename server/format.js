@@ -68,10 +68,17 @@ export function formatStatus(state) {
         line += ` ${ws.framesDropped} frame(s) were dropped for pages that fell behind; ` +
           `each such page was re-sent full state once it caught up.`;
       }
+      if (ws.clientsRejected > 0) {
+        // Also counts malformed handshakes and pages over the client limit, so "most often".
+        line += ` ${ws.clientsRejected} connection(s) were refused since AudioSlice started, most ` +
+          `often a web page whose origin is not allowed` +
+          (Array.isArray(ws.allowedOrigins) ? ` (allowed: ${ws.allowedOrigins.join(", ") || "none"})` : "") +
+          `; set_websocket_settings add_origins allows one.`;
+      }
       lines.push(line);
     } else {
       lines.push(`WebSocket mirror: NOT LISTENING on ${ws.url}` + (ws.error ? ` - ${ws.error}` : "") +
-        `. Another program may be using the port; change wsPort in settings.`);
+        `. Another program may be using the port; set_websocket_settings can move it to another one.`);
     }
   }
   if (e.blackout) {

@@ -20,8 +20,9 @@ export const TOOLS = {
       "the outside: not running, not hearing audio, not sending, or sending fine but the " +
       "receiver is not listening. Also call it before configuring anything, so you know the " +
       "tempo and whether there is signal to work with. It also reports the license in one line " +
-      "(get_license_status has the details), and the WebSocket mirror's address and connected " +
-      "pages when any output is mirrored to web pages (set_websocket_mirror). " +
+      "(get_license_status has the details), and the WebSocket mirror's address, connected " +
+      "pages and refused connections when any output is mirrored to web pages " +
+      "(set_websocket_mirror, set_websocket_settings). " +
       "Without a valid license - no email and trial or " +
       "serial entered yet, a trial that has ended, a serial that was revoked or refunded - all " +
       "output is disabled, which looks exactly like not sending. " +
@@ -166,13 +167,45 @@ export const TOOLS = {
       "connected), so give each mirrored output distinct OSC paths. A page that connects first " +
       "receives every mirrored modulator's current value, then only values that change. The " +
       "server runs only while at least one output is mirrored. Pages must be served from an " +
-      "origin on the allowedOrigins setting (http://localhost and http://127.0.0.1 on any port by " +
-      "default; see get_api_schema settings).",
+      "allowed origin: by default http://localhost and http://127.0.0.1 on any port, and " +
+      "https://vibes.vjlab.ai (VJLab's gallery of browser visuals). Use set_websocket_settings " +
+      "to allow another site or to move the mirror to another port.",
     args: {
       output_id:
         "Which output, from list_outputs.",
       enabled:
         "true to mirror this output to the WebSocket, false to stop mirroring it.",
+    },
+  },
+  set_websocket_settings: {
+    title: "Set the WebSocket mirror's port and allowed sites",
+    description:
+      "Change the port the WebSocket mirror listens on, or which web pages may connect to it. " +
+      "Use it when get_status says the mirror is NOT LISTENING (another program has the port: " +
+      "move to a free one), or when a web page cannot connect because its site is not allowed " +
+      "(get_status counts refused connections). Use set_websocket_mirror instead to choose " +
+      "which outputs are mirrored. Called with no arguments it changes nothing and reports the " +
+      "current port and list. " +
+      "Only browsers are checked: native apps and scripts (TouchDesigner, Python, Node) connect " +
+      "without an origin and are always allowed, so they never need an entry. An origin is the " +
+      "scheme, host and port of the page's address, with no path: https://example.com, " +
+      "http://localhost:5173. An entry is an exact origin, scheme://host:* for any port, or has * " +
+      "for one DNS label (https://*.github.io). The default list is http://localhost:*, " +
+      "http://127.0.0.1:* and https://vibes.vjlab.ai (VJLab's gallery of browser visuals). The " +
+      "same list decides which pages may read AudioSlice's state over HTTP from a browser. " +
+      "Changing the port moves a running mirror at once, so open pages must reconnect to the new " +
+      "address. Like any settings change it briefly interrupts OSC transmission, so avoid it " +
+      "during a live performance.",
+    args: {
+      port:
+        "New port for the mirror on 127.0.0.1, 1024-65535 (8723 by default). Pages then connect " +
+        "to ws://127.0.0.1:<port>.",
+      add_origins:
+        "Origins to allow, added to the current list, e.g. [\"https://myname.github.io\"]. " +
+        "Origins already on the list are left as they are.",
+      remove_origins:
+        "Origins to stop allowing, removed from the current list. Use the entries as listed: this " +
+        "tool's reply shows the list.",
     },
   },
   create_modulator: {

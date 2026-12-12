@@ -2,7 +2,7 @@
   "manifest_version": "0.1",
   "name": "audioslice",
   "display_name": "AudioSlice",
-  "version": "0.3.21",
+  "version": "0.3.22",
   "description": "Set up and diagnose AudioSlice, an advanced realtime audio analyzer for realtime visuals and VJing",
   "long_description": "Connects Claude to a running AudioSlice so you can ask what a track can drive, build OSC modulators for it, and fix OSC networking issues.",
   "author": {
@@ -54,6 +54,10 @@
     {
       "name": "set_websocket_mirror",
       "description": "Also stream an output to web pages over WebSocket."
+    },
+    {
+      "name": "set_websocket_settings",
+      "description": "Set the WebSocket mirror's port and allowed sites."
     },
     {
       "name": "create_modulator",

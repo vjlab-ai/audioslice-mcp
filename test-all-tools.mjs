@@ -93,6 +93,8 @@ try {
   // Mirror it to the WebSocket and back again.
   await call("set_websocket_mirror", { output_id: outputId, enabled: true });
   await call("set_websocket_mirror", { output_id: outputId, enabled: false });
+  // No arguments: reports the mirror's port and allowed origins, changes nothing.
+  await call("set_websocket_settings");
 
   const mod = await call("create_modulator", {
     output_id: outputId, osc_path: "/coverage/a", stem: "kick", stream: "onset",
