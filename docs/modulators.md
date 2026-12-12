@@ -27,11 +27,11 @@ The magic of AudioSlice is that the neural net at the heart of the engine adapts
 
 ## Creating a new modulator
 
-Just click on the plus icon to the right of the `Output group`'s `host:port`:
-
-![](/modulators/create_mod.webp)
+Expand the `Output group` and click **Add a new modulator** at the bottom of the group.
 
 Then from there, you can select the modulator's `stem` and `type`. 
+
+You can also select `expression` as the stem to combine signals in a formula. See [Expressions](#expressions) below.
 
 ### Select modulator `stem`
 
@@ -191,6 +191,121 @@ The wideness of the extracted stem in the stereo field. `min` value is completel
 ![](/modulators/vocals_spread.webp)
 
 Here also, the engine "exagerates" this value to make for more dramatic visuals. Feel free to smooth or threshold it.
+
+## Expressions
+
+Want a visual to respond to more than one signal, or follow a shape of your own? An expression modulator evaluates a formula every engine frame and sends the result as an OSC value.
+
+### Creating an expression modulator
+
+1. Add a modulator to an output group and choose `expression` in its stem selector.
+2. Expand the modulator, enter an **OSC Path**, and choose **Float** or **Int** for the output type.
+3. Enter a formula in **Expression**, then press Enter or leave the field to apply it. For example:
+
+   ```
+   0.5 + 0.5 * sin(beatCount() * TAU)
+   ```
+
+   This gives you a wave from 0 to 1 that completes one cycle per beat.
+
+![An expanded expression modulator showing its formula and live output graph](/modulators/expression-modulator.webp)
+
+*Above: another beat-synced expression and its live graph.*
+
+An empty expression is valid and outputs zero. If a formula has an error, AudioSlice highlights the problem and shows a message below the field; the last valid expression stays active. Expressions can be up to 511 UTF-8 bytes long.
+
+The graph autoscales to the values it has seen, including zero. Its range expands as needed and resets when you apply a different expression. This changes the display only, not the OSC value.
+
+::: info
+Expressions read the raw signals each frame. They bypass the usual threshold, smoothing, envelope, inversion and range controls: do any scaling or shaping in the formula itself. **Float** sends the result as a float; **Int** rounds it to an integer. As with other modulators, an empty OSC path sends nothing.
+:::
+
+### Signal names
+
+Write a signal as `stem.variable`, for example `vocals.energy` or `kick.onset`. `energy` is loudness, and `audio` is the entire mix. Names are case-sensitive.
+
+These are the combinations accepted in expressions (the regular modulator selector has its own available types):
+
+| Stem | Variables |
+| :-- | :-- |
+| `vocals`, `bass` | `energy`, `pan`, `spread`, `pitch` |
+| `other`, `drums` | `energy`, `pan`, `spread` |
+| `kick` | `energy`, `onset` |
+| `snare`, `hihat`, `perc`, `tom` | `energy`, `pan`, `spread`, `onset` |
+| `audio` | `energy`, `onset` |
+| `beat`, `downbeat` | `onset` |
+| `beat_ramp`, `is_music` | `energy` |
+
+A stem with only one variable can be written on its own: `beat` means `beat.onset`, and `beat_ramp` means `beat_ramp.energy`. A stem with more than one variable, such as `vocals`, needs the variable name.
+
+### Operators
+
+Values are floating-point numbers; literals can include decimals or scientific notation, like `.5` or `1.5e2`. Operators follow C-style precedence, from highest to lowest:
+
+| Precedence | Operators | Meaning |
+| :-- | :-- | :-- |
+| Highest | `()`, function calls | Grouping and calls |
+| | `+`, `-`, `!` | Unary plus, negation, logical NOT |
+| | `*`, `/`, `%` | Multiply, divide, floating-point remainder |
+| | `+`, `-` | Add, subtract |
+| | `<`, `<=`, `>`, `>=` | Comparisons |
+| | `==`, `!=` | Equality |
+| | `&&` | Logical AND |
+| | `\|\|` | Logical OR |
+| Lowest | `? :` | Conditional: `condition ? if_true : if_false` |
+
+Comparisons and logical operators return `1` or `0`. Zero and NaN are false; other values are true. `&&` and `||` short-circuit, and only the selected side of `? :` is evaluated. There is no `^` operator; use `pow(x, y)` for powers.
+
+### Functions and constants
+
+| Function | What it does |
+| :-- | :-- |
+| `abs(x)`, `ceil(x)`, `floor(x)`, `round(x)` | Absolute value and rounding |
+| `frac(x)` | Fractional part, `x - floor(x)`; for example, `frac(-0.25)` is `0.75` |
+| `sign(x)` | Returns `-1`, `0` or `1` |
+| `min(x, y)`, `max(x, y)` | Smaller or larger value |
+| `sqrt(x)`, `pow(x, y)` | Square root and power |
+| `log(x)`, `log10(x)`, `exp(x)` | Natural log, base-10 log and exponential |
+| `sin(x)`, `cos(x)`, `tan(x)` | Trigonometry, with angles in radians |
+| `clamp(x, min, max)` | Limits a value to the bounds; reversed bounds are swapped |
+| `random(x)` | Draws a uniform value in `[0, 1)` and multiplies it by `x` each time it is evaluated |
+| `time()` | Seconds since AudioSlice started |
+| `beatInBar()` | Current beat number within the bar, starting at 1 |
+| `beatCount()` | Running beat count plus the fractional position within the current beat |
+
+`beatInBar()` and `beatCount()` return `0` when no clock source is set. `beatInBar()` stays at the current beat number throughout that beat; it is not an onset pulse.
+
+The constants `E`, `PI` and `TAU` are uppercase and case-sensitive. `TAU` is a full turn, or `2 * PI`.
+
+### Ideas to try
+
+```
+max(kick.energy, vocals.energy)
+```
+
+Follow whichever is louder, the kick or the vocals.
+
+```
+clamp(vocals.energy * 2, 0, 1)
+```
+
+Boost vocal loudness while keeping the result between 0 and 1.
+
+```
+beatInBar() == 1 ? vocals.energy : 0
+```
+
+Follow vocal loudness during the first beat of each bar; output zero on the other beats.
+
+```
+frac(beatCount() / 4)
+```
+
+Make a ramp that repeats every four beats.
+
+::: tip
+Expressions can return values outside `0-1`. If the final result is NaN or infinite (for example, from division by zero), AudioSlice outputs `0`. Use `clamp()` when your visual expects a bounded range.
+:::
 
 ## Output stems
 

@@ -77,6 +77,7 @@ if (probe.isError) {
 console.log(`\nMCP integration test — ${tools.length} tools, ${prompts.length} prompts\n`);
 
 let outputId = null;
+let wsOutputId = null;
 let modId = null;
 let restored = false;
 let origBlackout = false;
@@ -298,6 +299,56 @@ try {
     }
   }
 
+  // --- WebSocket mirror -------------------------------------------------------
+  console.log("\nwebsocket mirror");
+  const stateOf = async (id) => {
+    const st = await http.get("/state");
+    return { ws: st.websocket || {}, out: st.outputs?.[String(id)] || {} };
+  };
+  const wsMade = await call("create_osc_output", {
+    name: "integration ws", ip: "127.0.0.1", port: 9998, ws_mirror: true,
+  });
+  wsOutputId = Number(wsMade.match(/with id (\d+)/)?.[1] ?? NaN);
+  record("parsed the mirrored output id", Number.isFinite(wsOutputId), wsMade);
+  if (Number.isFinite(wsOutputId)) {
+    let st = await stateOf(wsOutputId);
+    record("create_osc_output(ws_mirror) mirrors the output and starts the server",
+      st.out.wsMirror === true && st.ws.running === true && /^ws:\/\/127\.0\.0\.1:\d+$/.test(st.ws.url || ""),
+      JSON.stringify(st));
+    record("create_osc_output reports where pages connect", wsMade.includes(st.ws.url || "ws://"), wsMade);
+
+    // A page-like client gets the handshake (Node 22's global WebSocket).
+    if (typeof WebSocket === "function" && st.ws.running) {
+      const opened = await new Promise((resolve) => {
+        const sock = new WebSocket(st.ws.url);
+        const timer = setTimeout(() => { sock.close(); resolve(false); }, 3000);
+        sock.onopen = () => { clearTimeout(timer); sock.close(); resolve(true); };
+        sock.onerror = () => { clearTimeout(timer); resolve(false); };
+      });
+      record("a WebSocket client can connect to the mirror", opened);
+    }
+
+    const before = st.ws.mirroredOutputs ?? 0;
+    const off = await call("set_websocket_mirror", { output_id: wsOutputId, enabled: false });
+    st = await stateOf(wsOutputId);
+    record("set_websocket_mirror(false) turns it off",
+      st.out.wsMirror === false && st.ws.mirroredOutputs === before - 1 &&
+        (st.ws.mirroredOutputs > 0 || st.ws.running === false),
+      `${off}\n${JSON.stringify(st)}`);
+    await call("set_websocket_mirror", { output_id: wsOutputId, enabled: true });
+    st = await stateOf(wsOutputId);
+    record("set_websocket_mirror(true) turns it back on", st.out.wsMirror === true && st.ws.running === true,
+      JSON.stringify(st));
+    const listed = await call("list_outputs");
+    record("list_outputs marks the mirrored output", listed.includes("mirrored to WebSocket"), listed);
+    const status = await call("get_status");
+    record("get_status shows the mirror's URL", status.includes(st.ws.url), status);
+
+    await call("delete_output", { output_id: wsOutputId });
+    wsOutputId = null;
+  }
+  await call("set_websocket_mirror", { output_id: 999999, enabled: true }, { expect: "error" });
+
   // --- tempo, devices, token ------------------------------------------------
   console.log("\ntempo / devices / token");
   async function checkTempo(label, expected) {
@@ -461,6 +512,9 @@ try {
     if (outputId !== null) {
       await client.callTool({ name: "delete_output", arguments: { output_id: outputId } });
       exercised.add("delete_output.output_id");
+    }
+    if (Number.isFinite(wsOutputId)) {
+      await client.callTool({ name: "delete_output", arguments: { output_id: wsOutputId } });
     }
     if (origBlackout) {
       await client.callTool({ name: "set_blackout", arguments: { enabled: true } });

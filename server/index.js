@@ -323,19 +323,68 @@ server.registerTool(
         .max(1000)
         .optional()
         .describe(T.create_osc_output.args.send_interval_ms),
+      ws_mirror: z.boolean().optional().describe(T.create_osc_output.args.ws_mirror),
     },
     annotations: { readOnlyHint: false, openWorldHint: false },
   },
-  async ({ name, ip, port, send_interval_ms }) => {
+  async ({ name, ip, port, send_interval_ms, ws_mirror }) => {
     try {
-      const r = await client.write("POST", "/outputs", {
+      const body = {
         protocol: 0,
         name,
         ipAddress: ip,
         port,
         sendInterval: send_interval_ms ?? 11,
-      });
-      return text(`Created output "${name}" -> ${ip}:${port} with id ${r.id}.`);
+      };
+      if (ws_mirror !== undefined) body.wsMirror = ws_mirror;
+      const r = await client.write("POST", "/outputs", body);
+      let reply = `Created output "${name}" -> ${ip}:${port} with id ${r.id}.`;
+      if (ws_mirror) reply += " " + await describeMirror();
+      return text(reply);
+    } catch (e) {
+      return fail(e);
+    }
+  }
+);
+
+// One line on where the WebSocket mirror is and whether it is listening.
+async function describeMirror() {
+  const ws = (await client.get("/state")).websocket;
+  if (!ws) return "This AudioSlice has no WebSocket mirror (update AudioSlice).";
+  if (ws.running) {
+    return `Mirrored to WebSocket: web pages connect to ${ws.url} ` +
+      `(${ws.clients} connected now, ${ws.mirroredOutputs} output(s) mirrored).`;
+  }
+  if (ws.mirroredOutputs > 0) {
+    return `Mirroring is on, but the WebSocket server is not listening on ${ws.url}` +
+      (ws.error ? `: ${ws.error}` : "") + ". Another program may be using that port; change wsPort.";
+  }
+  return "No output is mirrored now, so the WebSocket server is off.";
+}
+
+server.registerTool(
+  "set_websocket_mirror",
+  {
+    title: T.set_websocket_mirror.title,
+    description: T.set_websocket_mirror.description,
+    inputSchema: {
+      output_id: z.number().int().describe(T.set_websocket_mirror.args.output_id),
+      enabled: z.boolean().describe(T.set_websocket_mirror.args.enabled),
+    },
+    annotations: { readOnlyHint: false, openWorldHint: false, idempotentHint: true },
+  },
+  async ({ output_id, enabled }) => {
+    try {
+      await client.write("PATCH", `/outputs/${output_id}`, { wsMirror: enabled });
+      const state = await client.get("/state");
+      const out = state.outputs?.[String(output_id)];
+      if (out && out.wsMirror === undefined) {
+        throw new Error("this AudioSlice does not support the WebSocket mirror - update AudioSlice");
+      }
+      return text(
+        `${enabled ? "Mirroring" : "Stopped mirroring"} output ${output_id} to WebSocket. ` +
+        await describeMirror()
+      );
     } catch (e) {
       return fail(e);
     }

@@ -20,7 +20,9 @@ export const TOOLS = {
       "the outside: not running, not hearing audio, not sending, or sending fine but the " +
       "receiver is not listening. Also call it before configuring anything, so you know the " +
       "tempo and whether there is signal to work with. It also reports the license in one line " +
-      "(get_license_status has the details). Without a valid license - no email and trial or " +
+      "(get_license_status has the details), and the WebSocket mirror's address and connected " +
+      "pages when any output is mirrored to web pages (set_websocket_mirror). " +
+      "Without a valid license - no email and trial or " +
       "serial entered yet, a trial that has ended, a serial that was revoked or refunded - all " +
       "output is disabled, which looks exactly like not sending. " +
       "\n\n" +
@@ -148,6 +150,29 @@ export const TOOLS = {
         "Destination UDP port.",
       send_interval_ms:
         "How often to transmit, in ms. Defaults to 11 (one engine frame, ~86/sec).",
+      ws_mirror:
+        "Also stream this output's OSC messages to web pages over AudioSlice's WebSocket " +
+        "mirror (see set_websocket_mirror). Defaults to false. UDP sending is the same either way.",
+    },
+  },
+  set_websocket_mirror: {
+    title: "Mirror an output to WebSocket",
+    description:
+      "Turn an OSC output's \"Mirror to WebSocket\" on or off. While on, the exact OSC bundles " +
+      "the output sends over UDP are also streamed, as binary WebSocket frames, to web pages on " +
+      "this computer - browsers cannot receive UDP, so this is how a browser visual gets live " +
+      "values. UDP sending is not affected at all. Every mirrored output shares one address, " +
+      "ws://127.0.0.1:<wsPort> (8723 by default; get_status shows the URL and how many pages are " +
+      "connected), so give each mirrored output distinct OSC paths. A page that connects first " +
+      "receives every mirrored modulator's current value, then only values that change. The " +
+      "server runs only while at least one output is mirrored. Pages must be served from an " +
+      "origin on the allowedOrigins setting (http://localhost and http://127.0.0.1 on any port by " +
+      "default; see get_api_schema settings).",
+    args: {
+      output_id:
+        "Which output, from list_outputs.",
+      enabled:
+        "true to mirror this output to the WebSocket, false to stop mirroring it.",
     },
   },
   create_modulator: {

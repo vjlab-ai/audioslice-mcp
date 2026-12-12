@@ -90,6 +90,10 @@ try {
   });
   outputId = +made.match(/id (\d+)/)[1];
 
+  // Mirror it to the WebSocket and back again.
+  await call("set_websocket_mirror", { output_id: outputId, enabled: true });
+  await call("set_websocket_mirror", { output_id: outputId, enabled: false });
+
   const mod = await call("create_modulator", {
     output_id: outputId, osc_path: "/coverage/a", stem: "kick", stream: "onset",
     name: "probe", range_min: 0, range_max: 1, smoothing_ms: 0, switch_mode: true,

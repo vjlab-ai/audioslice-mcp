@@ -56,7 +56,22 @@ export function formatStatus(state) {
         verdict = `${sent} packets sent, no errors - AudioSlice's side is healthy. If the receiver ` +
           `shows nothing, the problem is downstream (wrong address/port, or it is not listening).`;
       }
-      lines.push(`  [${id}] ${o.name}: ${verdict}`);
+      lines.push(`  [${id}] ${o.name}: ${verdict}` + (o.wsMirror ? " Also mirrored to WebSocket." : ""));
+    }
+  }
+  const ws = state.websocket;
+  if (ws && (ws.running || ws.mirroredOutputs > 0)) {
+    if (ws.running) {
+      let line = `WebSocket mirror: ${ws.url}, ${ws.clients} web page(s) connected, ` +
+        `${ws.mirroredOutputs} output(s) mirrored.`;
+      if (ws.framesDropped > 0) {
+        line += ` ${ws.framesDropped} frame(s) were dropped for pages that fell behind; ` +
+          `each such page was re-sent full state once it caught up.`;
+      }
+      lines.push(line);
+    } else {
+      lines.push(`WebSocket mirror: NOT LISTENING on ${ws.url}` + (ws.error ? ` - ${ws.error}` : "") +
+        `. Another program may be using the port; change wsPort in settings.`);
     }
   }
   if (e.blackout) {
@@ -276,7 +291,7 @@ export function formatOutputs(outputs) {
   for (const o of Object.values(outputs || {})) {
     const mods = Object.values(o.modulators || {});
     lines.push(`[${o.id}] "${o.name}"  ->  ${o.ipAddress}:${o.port}  every ${o.sendInterval}ms` +
-      (o.sendBeat ? `, sending beat/tempo` : ""));
+      (o.sendBeat ? `, sending beat/tempo` : "") + (o.wsMirror ? `, mirrored to WebSocket` : ""));
     if (mods.length === 0) {
       lines.push(`     (no modulators - this output sends nothing)`);
       continue;

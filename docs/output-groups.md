@@ -45,4 +45,15 @@ You can adjust various things like:
 
 Remember, each output group can have totally different settings -- so your TouchDesigner output group can send at a different rate vs your Resolume, vs your MaxMSP, etc. 
 
+## Reordering output groups and modulators
+
+You can organize the Outputs list by dragging either an output group or an individual modulator. Hover over a row to reveal the six-dot grip on its far left, then drag the grip or another non-interactive part of the row, such as a graph. Buttons, text fields, dropdowns and sliders still do their usual jobs.
+
+- **Move a group:** drag its header. The group moves together with all of its modulators. Drop on the top half of another group's header to place it before that group, or on its bottom half to place it after the whole group.
+- **Move a modulator:** drag it above or below another modulator, either in the same group or in another group using the same protocol. In an expanded group, drop on the header to put it first, or on the footer to put it last. Dropping on a collapsed group appends it.
+
+The blue line shows where the item will land. Hold the pointer near the top or bottom of the list to scroll while dragging. Dropping outside the list cancels the move; it doesn't delete anything.
+
+Moving a modulator to another group sends it to that group's `host:port`; its OSC path stays the same. The order is saved with your configuration. OSC transmission pauses briefly when a drop is committed, not while you're dragging.
+
 Let's move on to modulators, the actual things that output data for your visuals!
